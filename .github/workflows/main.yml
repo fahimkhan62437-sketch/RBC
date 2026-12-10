@@ -25,8 +25,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
+        run: yes | sdkmanager --licenses || true
 
       - name: Install dependencies
         run: |
@@ -51,10 +54,10 @@ jobs:
           if [ -f "android/app/google-services.json" ]; then
             echo "Firebase google-services.json found."
           else
-            echo "Warning: android/app/google-services.json not found (optional for pure web features)."
+            echo "Warning: android/app/google-services.json not found (optional)."
           fi
 
-      - name: Set RBC Company Logo as Android App Icon (incl. adaptive icon)
+      - name: Set RBC Company Logo as Android App Icon
         run: |
           pip install pillow
           cat << 'PYEOF' > set_icon.py
@@ -98,7 +101,6 @@ jobs:
               os.makedirs(path, exist_ok=True)
               logo_on(size, 0.72).save(os.path.join(path, "ic_launcher.png"))
               logo_on(size, 0.72, "round").save(os.path.join(path, "ic_launcher_round.png"))
-              # adaptive foreground
               logo_on(size, 0.55).save(os.path.join(path, "ic_launcher_foreground.png"))
 
           os.makedirs(os.path.join(res, "values"), exist_ok=True)
@@ -147,10 +149,6 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-
-      # برای نسخه Release امضا شده، باید secrets زیر را در GitHub تنظیم کنید:
-      # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-      # سپس job جداگانه برای assembleRelease اضافه کنید.
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
