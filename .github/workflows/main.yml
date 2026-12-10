@@ -27,9 +27,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Accept licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
 
       - name: Install dependencies
         run: |
@@ -46,112 +48,24 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Check Firebase google-services.json if present
-        run: |
-          if [ -f "google-services.json" ] && [ ! -f "android/app/google-services.json" ]; then
-            cp google-services.json android/app/google-services.json
-          fi
-          if [ -f "android/app/google-services.json" ]; then
-            echo "Firebase google-services.json found."
-          else
-            echo "Warning: android/app/google-services.json not found (optional)."
-          fi
-
-      - name: Set RBC Company Logo as Android App Icon
-        run: |
-          pip install pillow
-          cat << 'PYEOF' > set_icon.py
-          import os
-          from PIL import Image, ImageDraw, ImageChops
-
-          src = "assets/icon.png" if os.path.exists("assets/icon.png") else "www/logo.png"
-          img = Image.open(src).convert("RGBA")
-
-          bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
-          diff = ImageChops.difference(img, bg).convert("L").point(lambda p: 255 if p > 40 else 0)
-          box = diff.getbbox()
-          if box:
-              img = img.crop(box)
-
-          def logo_on(size, ratio, shape="square"):
-              canvas = Image.new("RGBA", (size, size), (255, 255, 255, 255))
-              w, h = img.size
-              s = size * ratio / max(w, h)
-              logo = img.resize((max(1, int(w * s)), max(1, int(h * s))), Image.LANCZOS)
-              canvas.paste(logo, ((size - logo.width) // 2, (size - logo.height) // 2), logo)
-              if shape == "round":
-                  mask = Image.new("L", (size, size), 0)
-                  ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-                  out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-                  out.paste(canvas, (0, 0))
-                  out.putalpha(mask)
-                  return out
-              return canvas
-
-          res = "android/app/src/main/res"
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-          for folder, size in sizes.items():
-              path = os.path.join(res, folder)
-              os.makedirs(path, exist_ok=True)
-              logo_on(size, 0.72).save(os.path.join(path, "ic_launcher.png"))
-              logo_on(size, 0.72, "round").save(os.path.join(path, "ic_launcher_round.png"))
-              logo_on(size, 0.55).save(os.path.join(path, "ic_launcher_foreground.png"))
-
-          os.makedirs(os.path.join(res, "values"), exist_ok=True)
-          with open(os.path.join(res, "values", "rbc_icon_colors.xml"), "w") as f:
-              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="rbc_icon_bg">#FFFFFF</color>\n</resources>\n')
-
-          adaptive = ('<?xml version="1.0" encoding="utf-8"?>\n'
-                      '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
-                      '    <background android:drawable="@color/rbc_icon_bg"/>\n'
-                      '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
-                      '</adaptive-icon>\n')
-          anydpi = os.path.join(res, "mipmap-anydpi-v26")
-          os.makedirs(anydpi, exist_ok=True)
-          for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
-              with open(os.path.join(anydpi, name), "w") as f:
-                  f.write(adaptive)
-          print("RBC icon set from", src)
-          PYEOF
-          python3 set_icon.py
-          rm -f set_icon.py
-
-      - name: Ensure network & storage permissions in AndroidManifest
+      - name: Ensure network permissions
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
-            python3 - << 'PY'
-          manifest_path = "android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r", encoding="utf-8") as f:
-              content = f.read()
-          permissions = [
-              '    <uses-permission android:name="android.permission.INTERNET" />',
-              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
-              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />',
-              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />'
-          ]
-          for perm in permissions:
-              if perm.strip() not in content:
-                  content = content.replace("<application", perm + "\n    <application", 1)
-          with open(manifest_path, "w", encoding="utf-8") as f:
-              f.write(content)
-          PY
+            if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+              sed -i 's|<application|    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <application|' "$MANIFEST"
+            fi
           fi
 
       - name: Build debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
